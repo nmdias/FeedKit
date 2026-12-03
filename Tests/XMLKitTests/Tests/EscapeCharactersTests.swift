@@ -39,4 +39,18 @@ struct EscapeCharactersTests: XMLKitTestable {
     // Then
     #expect(expected == actual)
   }
+
+  @Test
+  func escapeCharactersFollowedByCombiningMark() {
+    // Given: a combining mark merges with the preceding special character into
+    // a single grapheme cluster (e.g. "<" + U+0338), which must still be escaped.
+    let input = "a<\u{0338}b &\u{0301} \"\u{0301}"
+    let expected = "a&lt;\u{0338}b &amp;\u{0301} &quot;\u{0301}"
+
+    // When
+    let actual = input.escapeCharacters()
+
+    // Then
+    #expect(expected == actual)
+  }
 }

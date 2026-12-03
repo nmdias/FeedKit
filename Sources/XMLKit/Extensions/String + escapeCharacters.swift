@@ -37,7 +37,7 @@ extension String {
   ///            corresponding escape sequences.
   func escapeCharacters() -> String {
     // Mapping of special characters to their escapes entities.
-    let escapeMap: [Character: String] = [
+    let escapeMap: [Unicode.Scalar: String] = [
       "&": "&amp;",
       "<": "&lt;",
       ">": "&gt;",
@@ -47,15 +47,18 @@ extension String {
 
     // String Builder pattern to efficiently construct the result.
     var result = ""
-    result.reserveCapacity(count) // Optimize memory allocation.
+    result.reserveCapacity(utf8.count) // Optimize memory allocation.
 
-    for character in self {
+    // Iterate unicode scalars rather than Characters: a special character
+    // followed by a combining mark forms a single grapheme cluster (e.g. `<` +
+    // U+0338) that would otherwise slip through unescaped.
+    for character in unicodeScalars {
       if let escaped = escapeMap[character] {
         // Append escaped version if character is in the map.
         result.append(escaped)
       } else {
         // Append the original character if no escaping is needed.
-        result.append(character)
+        result.unicodeScalars.append(character)
       }
     }
 
