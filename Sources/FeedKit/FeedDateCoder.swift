@@ -82,6 +82,10 @@ enum FeedDateCoder {
       return nil
     }
 
+    if let date = dateWithoutTime(from: text) {
+      return date
+    }
+
     return isISO8601Shaped(text)
       ? (parse(text, using: iso8601) ?? parseRFC822(text, using: rfc822 + rfc1123))
       : (parseRFC822(text, using: rfc822 + rfc1123) ?? parse(text, using: iso8601))
@@ -190,6 +194,15 @@ enum FeedDateCoder {
     strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)-\(second: .twoDigits):\(timeZone: .iso8601(.short))")
   ]
 
+  /// Dates without a time. W3CDTF, the format Dublin Core recommends for
+  /// `dc:date`, allows them.
+  private static let iso8601WithoutTime: [Date.ISO8601FormatStyle] = [
+    // 2024-12-05
+    .init(timeZone: timeZone).year().month().day(),
+    // 2024-12
+    .init(timeZone: timeZone).year().month()
+  ]
+
   /// RFC 822, as RSS 2.0 requires it, and the spellings feeds use instead.
   private static let rfc822: [Parser] = [
     // Fri, 05 Dec 2024 10:30:00 GMT
@@ -268,6 +281,24 @@ enum FeedDateCoder {
   private static func parse(_ string: String, using parsers: [Parser]) -> Date? {
     for parser in parsers {
       if let date = parser.date(from: string) {
+        return date
+      }
+    }
+    return nil
+  }
+
+  /// The start of the day or month `string` denotes in UTC, or `nil` when it is
+  /// not a date without a time.
+  ///
+  /// The date is written again and compared, so that a day that does not exist,
+  /// such as `2024-02-31`, is not read as another one.
+  private static func dateWithoutTime(from string: String) -> Date? {
+    guard string.utf8.count <= 10 else {
+      return nil
+    }
+
+    for style in iso8601WithoutTime {
+      if let date = try? style.parse(string), style.format(date) == string {
         return date
       }
     }

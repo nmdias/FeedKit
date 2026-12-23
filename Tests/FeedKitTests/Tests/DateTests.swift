@@ -268,6 +268,31 @@ struct DateTests {
     #expect(expected == actual)
   }
 
+  /// W3CDTF, the format Dublin Core recommends for `dc:date`, allows a date
+  /// without a time.
+  @Test
+  func dateWithoutTime() throws {
+    // Given
+    let cases: [(dateString: String, expected: DateComponents)] = [
+      ("2026-12-23", .init(year: 2026, month: 12, day: 23, hour: 0, minute: 0, second: 0)),
+      ("2026-12", .init(year: 2026, month: 12, day: 1, hour: 0, minute: 0, second: 0))
+    ]
+
+    // When / Then
+    for (dateString, expected) in cases {
+      let date: Date? = FeedDateCoder.date(from: dateString)
+      let actual = try calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: #require(date))
+      #expect(expected == actual, "\(dateString)")
+    }
+  }
+
+  @Test
+  func dateWithoutTimeThatDoesNotExistIsNotRead() {
+    #expect(FeedDateCoder.date(from: "2026-02-31") == nil)
+    #expect(FeedDateCoder.date(from: "2026-13-01") == nil)
+    #expect(FeedDateCoder.date(from: "2026-13") == nil)
+  }
+
   /// The formatters are immutable values held in `static` caches, so reading
   /// dates at the same time from several tasks gives each task the same answers
   /// as reading them one after another.
@@ -326,6 +351,33 @@ struct DateTests {
     #expect(throws: (any Error).self) {
       try RSSFeed(data: Data(xml.utf8))
     }
+  }
+
+  /// The feeds of Nature, Cell and The Lancet write `dc:date` without a time.
+  @Test
+  func dublinCoreDateWithoutTimeIsRead() throws {
+    // Given
+    let xml = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns="http://purl.org/rss/1.0/">
+      <channel rdf:about="https://example.com/journal.rss">
+        <title>Journal</title>
+        <link>https://example.com</link>
+        <description>Description</description>
+      </channel>
+      <item rdf:about="https://example.com/article">
+        <title>Article</title>
+        <link>https://example.com/article</link>
+        <dc:date>2026-12-23</dc:date>
+      </item>
+    </rdf:RDF>
+    """
+
+    // When
+    let feed = try RDFFeed(data: Data(xml.utf8))
+
+    // Then
+    #expect(feed.items?.first?.dublinCore?.date == FeedDateCoder.date(from: "2026-12-23T00:00:00Z"))
   }
 
   /// A date that is not there at all is not a defect.
