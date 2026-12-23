@@ -33,9 +33,11 @@ extension String {
   /// - `'` → `&apos;`
   /// - `"` → `&quot;`
   ///
+  /// - Parameter quotes: Whether to escape `'` and `"`. Element text may contain
+  ///   them as they are.
   /// - Returns: A new string with the special characters replaced by their
   ///            corresponding escape sequences.
-  func escapeCharacters() -> String {
+  func escapeCharacters(quotes: Bool = true) -> String {
     // Mapping of special characters to their escapes entities.
     let escapeMap: [Unicode.Scalar: String] = [
       "&": "&amp;",
@@ -53,7 +55,7 @@ extension String {
     // followed by a combining mark forms a single grapheme cluster (e.g. `<` +
     // U+0338) that would otherwise slip through unescaped.
     for character in unicodeScalars {
-      if let escaped = escapeMap[character] {
+      if let escaped = escapeMap[character], quotes || (character != "\"" && character != "'") {
         // Append escaped version if character is in the map.
         result.append(escaped)
       } else {

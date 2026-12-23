@@ -51,6 +51,64 @@ struct AtomTests: FeedKitTestable {
     #expect(expected == actual)
   }
 
+  @Test("Escaped characters in XHTML content stay escaped")
+  func keepsEscapingInXhtmlContent() throws {
+    // Given
+    let content = #"<div xmlns="http://www.w3.org/1999/xhtml"><p>Don't use &lt;br&gt; &amp; "co"</p><a href="https://example.com/?a=1&amp;b=2">Link</a></div>"#
+    let xml = """
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <content type="xhtml">\(content)</content>
+      </entry>
+    </feed>
+    """
+
+    // When
+    let actual = try AtomFeed(string: xml)
+
+    // Then
+    #expect(actual.entries?.first?.content?.text == content)
+  }
+
+  @Test("Markup in a CDATA section directly in XHTML content is kept as it is")
+  func keepsCDATAInXhtmlContent() throws {
+    // Given
+    let xml = """
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <content type="xhtml"><![CDATA[<p>Tom &amp; Jerry</p>]]></content>
+      </entry>
+    </feed>
+    """
+
+    // When
+    let actual = try AtomFeed(string: xml)
+
+    // Then
+    #expect(actual.entries?.first?.content?.text == "<p>Tom &amp; Jerry</p>")
+  }
+
+  @Test("An XHTML summary may contain an HTML summary element")
+  func readsSummaryElementInXhtmlSummary() throws {
+    // Given
+    let summary = #"<div xmlns="http://www.w3.org/1999/xhtml"><details><summary>More</summary><p>Text</p></details></div>"#
+    let xml = """
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <summary type="xhtml">\(summary)</summary>
+        <id>tag:example.com,2026:1</id>
+      </entry>
+    </feed>
+    """
+
+    // When
+    let actual = try AtomFeed(string: xml)
+
+    // Then
+    #expect(actual.entries?.first?.summary?.text == summary)
+    #expect(actual.entries?.first?.id == "tag:example.com,2026:1")
+  }
+
   @Test("Metacharacters in text and attributes survive a serialization round trip")
   func roundTripsMetacharacters() throws {
     // Given

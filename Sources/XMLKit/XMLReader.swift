@@ -50,6 +50,9 @@ class XMLReader: NSObject {
   ///   only the root element remains in the stack, representing the entire XML
   ///   document.
   var stack: XMLStack
+  /// The number of elements currently open inside an XHTML element. Their
+  /// markup is appended to the text of that element.
+  var xhtmlDepth = 0
   /// A parsing error, if any.
   var error: XMLError?
   /// A boolean indicating whether the XML parsing process has completed.
@@ -78,13 +81,20 @@ class XMLReader: NSObject {
 
   /// Maps character data by appending it to the current element's text variable.
   /// `map(_ string:)` may be called multiple times for the same element.
+  ///
+  /// The parser reports character data with its entities resolved. Inside the
+  /// markup of an XHTML element they are escaped again, otherwise a code sample
+  /// such as `&lt;br&gt;` would turn into a tag. Character data that is directly
+  /// in the XHTML element is kept as it is, since some feeds put their markup in
+  /// a CDATA section there.
   /// - Parameter string: The character data found in the XML.
   func map(_ string: String) {
     // Get the working element
     guard let element = stack.top(), !string.isEmpty else {
       return
     }
-    element.text = element.text?.appending(string) ?? string
+    let text = element.isXhtml && xhtmlDepth > 0 ? string.escapeCharacters(quotes: false) : string
+    element.text = element.text?.appending(text) ?? text
   }
 
   // MARK: Private
@@ -120,7 +130,7 @@ extension XMLReader: XMLParserDelegate {
 
     // Check if the element contains XHTML. If so, avoid building a tree.
     // Instead, we append a single node with the XHTML content and mark it as isXhtml.
-    let isXhtml = attributeDict["type"] == "xhtml"
+    let isXhtml = attributeDict["type"] == "xhtml" && stack.top()?.isXhtml != true
     if isXhtml {
       // Entering an XHTML element; create a single node for it.
       stack.push(.init(
@@ -141,10 +151,11 @@ extension XMLReader: XMLParserDelegate {
       ))
     } else if let node = stack.top(), node.isXhtml {
       // If inside an XHTML element, treat the current start element as plain text.
+      xhtmlDepth += 1
       node.text = node.text?.appending("<\(elementName)") ?? "<\(elementName)"
       // Append it's attributes
       for (key, value) in attributeDict {
-        node.text! += " \(key)=\"\(value)\""
+        node.text! += " \(key)=\"\(value.escapeCharacters())\""
       }
       node.text = node.text?.appending(">") ?? node.text
     } else {
@@ -211,8 +222,9 @@ extension XMLReader: XMLParserDelegate {
       return
     }
 
-    // If exiting an XHTML element, close it as plain text.
-    if node.isXhtml, node.name != elementName {
+    // If exiting an element inside an XHTML element, close it as plain text.
+    if node.isXhtml, xhtmlDepth > 0 {
+      xhtmlDepth -= 1
       node.text = (node.text ?? "") + "</\(elementName)>"
       return
     }
