@@ -139,6 +139,14 @@ enum FeedDateCoder {
     /// magnitude faster than a general-purpose strategy.
     case iso(Date.ISO8601FormatStyle)
 
+    /// A pattern of the ISO 8601 family without a time, read as the start of
+    /// the period it denotes.
+    ///
+    /// `Date.ISO8601FormatStyle` reads `2024-02-31` as a day in March, and it
+    /// ignores text after the date. The date is therefore written again and has
+    /// to be the same text.
+    case isoWithoutTime(Date.ISO8601FormatStyle)
+
     /// A fixed pattern.
     case strategy(Date.ParseStrategy)
 
@@ -149,6 +157,8 @@ enum FeedDateCoder {
       switch self {
       case let .iso(style):
         try? style.parse(string)
+      case let .isoWithoutTime(style):
+        isISO8601Shaped(string) ? (try? style.parse(string)).flatMap { style.format($0) == string ? $0 : nil } : nil
       case let .strategy(strategy):
         try? strategy.parse(string)
       }
@@ -178,6 +188,11 @@ enum FeedDateCoder {
     // 2024-12-05T10:30:00Z, 2024-12-05T10:30:00+00:00, 2024-12-05T10:30:00.123Z
     .iso(.init(timeZone: timeZone)),
     .iso(.init(includingFractionalSeconds: true, timeZone: timeZone)),
+    // 2024-12-05, 2024-12, 2024. W3CDTF, the format Dublin Core recommends for
+    // `dc:date`, allows dates without a time.
+    .isoWithoutTime(.init(timeZone: timeZone).year().month().day()),
+    .isoWithoutTime(.init(timeZone: timeZone).year().month()),
+    .isoWithoutTime(.init(timeZone: timeZone).year()),
     // 2024-12-05T10:30+00:00, 2024-12-05T10:30
     strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)\(timeZone: .iso8601(.short))"),
     strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)"),
@@ -315,7 +330,8 @@ enum FeedDateCoder {
       }
       return digits == 4 && character == "-"
     }
-    return false
+    // A year on its own.
+    return digits == 4
   }
 }
 
