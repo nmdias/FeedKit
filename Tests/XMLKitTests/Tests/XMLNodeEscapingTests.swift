@@ -67,6 +67,18 @@ struct XMLNodeEscapingTests: XMLKitTestable {
     #expect(xml == "<content>\(markup)</content>")
   }
 
+  @Test("XHTML markup is read and written without changes")
+  func roundTripsXhtmlMarkup() throws {
+    // Given
+    let xml = #"<content type="xhtml"><div title="&quot;A&quot; &amp; B"><p>1 &lt; 2 &amp; 3</p></div></content>"#
+
+    // When
+    let node = try XMLReader(data: Data(xml.utf8)).read().get().root
+
+    // Then
+    #expect(node?.toXMLString() == xml)
+  }
+
   @Test("Escaped output parses back to the original text and attributes")
   func roundTripsEscapedCharacters() throws {
     // Given
