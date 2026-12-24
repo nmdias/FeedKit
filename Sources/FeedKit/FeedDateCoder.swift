@@ -82,10 +82,6 @@ enum FeedDateCoder {
       return nil
     }
 
-    if let date = dateWithoutTime(from: text) {
-      return date
-    }
-
     return isISO8601Shaped(text)
       ? (parse(text, using: iso8601) ?? parseRFC822(text, using: rfc822 + rfc1123))
       : (parseRFC822(text, using: rfc822 + rfc1123) ?? parse(text, using: iso8601))
@@ -143,6 +139,14 @@ enum FeedDateCoder {
     /// magnitude faster than a general-purpose strategy.
     case iso(Date.ISO8601FormatStyle)
 
+    /// A pattern of the ISO 8601 family without a time, read as the start of
+    /// the period it denotes.
+    ///
+    /// `Date.ISO8601FormatStyle` reads `2024-02-31` as a day in March, and it
+    /// ignores text after the date. The date is therefore written again and has
+    /// to be the same text.
+    case isoWithoutTime(Date.ISO8601FormatStyle)
+
     /// A fixed pattern.
     case strategy(Date.ParseStrategy)
 
@@ -153,6 +157,8 @@ enum FeedDateCoder {
       switch self {
       case let .iso(style):
         try? style.parse(string)
+      case let .isoWithoutTime(style):
+        isISO8601Shaped(string) ? (try? style.parse(string)).flatMap { style.format($0) == string ? $0 : nil } : nil
       case let .strategy(strategy):
         try? strategy.parse(string)
       }
@@ -182,6 +188,11 @@ enum FeedDateCoder {
     // 2024-12-05T10:30:00Z, 2024-12-05T10:30:00+00:00, 2024-12-05T10:30:00.123Z
     .iso(.init(timeZone: timeZone)),
     .iso(.init(includingFractionalSeconds: true, timeZone: timeZone)),
+    // 2024-12-05, 2024-12, 2024. W3CDTF, the format Dublin Core recommends for
+    // `dc:date`, allows dates without a time.
+    .isoWithoutTime(.init(timeZone: timeZone).year().month().day()),
+    .isoWithoutTime(.init(timeZone: timeZone).year().month()),
+    .isoWithoutTime(.init(timeZone: timeZone).year()),
     // 2024-12-05T10:30+00:00, 2024-12-05T10:30
     strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)\(timeZone: .iso8601(.short))"),
     strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)"),
@@ -192,15 +203,6 @@ enum FeedDateCoder {
     strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits)\(second: .twoDigits)\(timeZone: .iso8601(.short))"),
     // Not fully compatible with RFC 3339: the offset is written with a dash.
     strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)T\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)-\(second: .twoDigits):\(timeZone: .iso8601(.short))")
-  ]
-
-  /// Dates without a time. W3CDTF, the format Dublin Core recommends for
-  /// `dc:date`, allows them.
-  private static let iso8601WithoutTime: [Date.ISO8601FormatStyle] = [
-    // 2024-12-05
-    .init(timeZone: timeZone).year().month().day(),
-    // 2024-12
-    .init(timeZone: timeZone).year().month()
   ]
 
   /// RFC 822, as RSS 2.0 requires it, and the spellings feeds use instead.
@@ -287,24 +289,6 @@ enum FeedDateCoder {
     return nil
   }
 
-  /// The start of the day or month `string` denotes in UTC, or `nil` when it is
-  /// not a date without a time.
-  ///
-  /// The date is written again and compared, so that a day that does not exist,
-  /// such as `2024-02-31`, is not read as another one.
-  private static func dateWithoutTime(from string: String) -> Date? {
-    guard string.utf8.count <= 10 else {
-      return nil
-    }
-
-    for style in iso8601WithoutTime {
-      if let date = try? style.parse(string), style.format(date) == string {
-        return date
-      }
-    }
-    return nil
-  }
-
   /// The first parser that reads `string`, or `nil`, allowing for a leading
   /// text weekday the patterns cannot express.
   private static func parseRFC822(_ string: String, using parsers: [Parser]) -> Date? {
@@ -346,7 +330,8 @@ enum FeedDateCoder {
       }
       return digits == 4 && character == "-"
     }
-    return false
+    // A year on its own.
+    return digits == 4
   }
 }
 

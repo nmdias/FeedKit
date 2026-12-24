@@ -275,7 +275,8 @@ struct DateTests {
     // Given
     let cases: [(dateString: String, expected: DateComponents)] = [
       ("2026-12-23", .init(year: 2026, month: 12, day: 23, hour: 0, minute: 0, second: 0)),
-      ("2026-12", .init(year: 2026, month: 12, day: 1, hour: 0, minute: 0, second: 0))
+      ("2026-12", .init(year: 2026, month: 12, day: 1, hour: 0, minute: 0, second: 0)),
+      ("2026", .init(year: 2026, month: 1, day: 1, hour: 0, minute: 0, second: 0))
     ]
 
     // When / Then
@@ -283,14 +284,16 @@ struct DateTests {
       let date: Date? = FeedDateCoder.date(from: dateString)
       let actual = try calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: #require(date))
       #expect(expected == actual, "\(dateString)")
+      #expect(FeedDateCoder.date(from: dateString, spec: .iso8601) == date, "\(dateString)")
     }
   }
 
   @Test
   func dateWithoutTimeThatDoesNotExistIsNotRead() {
-    #expect(FeedDateCoder.date(from: "2026-02-31") == nil)
-    #expect(FeedDateCoder.date(from: "2026-13-01") == nil)
-    #expect(FeedDateCoder.date(from: "2026-13") == nil)
+    for dateString in ["2026-02-31", "2026-13-01", "2026-13", "2026-12-23T", "2026-12-23 and more", "202", "20261", "1703030400"] {
+      #expect(FeedDateCoder.date(from: dateString) == nil, "\(dateString)")
+      #expect(FeedDateCoder.date(from: dateString, spec: .iso8601) == nil, "\(dateString)")
+    }
   }
 
   /// The formatters are immutable values held in `static` caches, so reading
