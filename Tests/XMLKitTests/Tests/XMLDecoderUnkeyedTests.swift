@@ -86,10 +86,108 @@ struct XMLDecoderUnkeyedTests: XMLKitTestable {
     // Then
     #expect(expected == actual)
   }
+
+  @Test
+  func decodeUnkeyedTypeSpecificStringsAdvanceCursor() throws {
+    // Given
+    // A type whose `init(from:)` drives the unkeyed container with the
+    // type-specific `decode(String.self)` overload, as a hand-written decoder
+    // does, rather than through `Array`'s conformance (which uses the generic
+    // overload). Each `decode(_:)` must consume one element and advance.
+    let decoder: XMLDecoder = .init()
+
+    let data = try #require("""
+    <root>
+      <value>abc</value>
+      <value>efg</value>
+      <value>xyz</value>
+    </root>
+    """.data(using: .utf8))
+
+    let expected: StringsRoot = .init(value: .init(values: ["abc", "efg", "xyz"]))
+
+    // When
+    let actual = try decoder.decode(StringsRoot.self, from: data)
+
+    // Then
+    #expect(expected == actual)
+  }
+
+  @Test
+  func decodeUnkeyedTypeSpecificIntsAdvanceCursor() throws {
+    // Given
+    let decoder: XMLDecoder = .init()
+
+    let data = try #require("""
+    <root>
+      <value>1</value>
+      <value>2</value>
+      <value>3</value>
+    </root>
+    """.data(using: .utf8))
+
+    let expected: IntsRoot = .init(value: .init(values: [1, 2, 3]))
+
+    // When
+    let actual = try decoder.decode(IntsRoot.self, from: data)
+
+    // Then
+    #expect(expected == actual)
+  }
 }
 
 extension XMLDecoderUnkeyedTests {
   struct Root: Decodable, Equatable {
     var value: [String]?
+  }
+
+  /// Decodes a sequence of strings by driving the unkeyed container directly
+  /// with the type-specific `decode(String.self)` overload.
+  struct ManualStrings: Decodable, Equatable {
+    var values: [String]
+
+    init(values: [String]) {
+      self.values = values
+    }
+
+    init(from decoder: Decoder) throws {
+      var container = try decoder.unkeyedContainer()
+      var values: [String] = []
+      // The cap keeps the test from hanging if the cursor ever stops advancing
+      // again; a container cannot legitimately yield more than `count` values.
+      let cap = (container.count ?? 0) + 1
+      while !container.isAtEnd, values.count < cap {
+        values.append(try container.decode(String.self))
+      }
+      self.values = values
+    }
+  }
+
+  /// Decodes a sequence of integers by driving the unkeyed container directly
+  /// with the type-specific `decode(Int.self)` overload.
+  struct ManualInts: Decodable, Equatable {
+    var values: [Int]
+
+    init(values: [Int]) {
+      self.values = values
+    }
+
+    init(from decoder: Decoder) throws {
+      var container = try decoder.unkeyedContainer()
+      var values: [Int] = []
+      let cap = (container.count ?? 0) + 1
+      while !container.isAtEnd, values.count < cap {
+        values.append(try container.decode(Int.self))
+      }
+      self.values = values
+    }
+  }
+
+  struct StringsRoot: Decodable, Equatable {
+    var value: ManualStrings
+  }
+
+  struct IntsRoot: Decodable, Equatable {
+    var value: ManualInts
   }
 }
