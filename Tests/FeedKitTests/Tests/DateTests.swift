@@ -332,6 +332,62 @@ struct DateTests {
 
   // MARK: - Documents
 
+  @Test
+  func feedDatesKeepTheEntireTimeAndOffset() throws {
+    // A shorter pattern can match a prefix while dropping the time, seconds or offset.
+    let cases = [
+      ("Sun, 8 Nov 2026 10:00:00", "2026-11-08T10:00:00Z"),
+      ("2026-11-08 10:00:00 +0100", "2026-11-08T09:00:00Z"),
+      ("2026-11-28T12:23:40", "2026-11-28T12:23:40Z"),
+      ("2026-06-17 20:08:32 +0800", "2026-06-17T12:08:32Z"),
+      ("2026-06-17T21:31:00 +07:00", "2026-06-17T14:31:00Z"),
+      ("2024-12-05 10:30:00 +0100 GMT", "2024-12-05T09:30:00Z"),
+      ("Thu, 5 Dec 2024 10:30:00 +0100 (CET)", "2024-12-05T09:30:00Z"),
+      ("Tue, 05 Mar 2024 10:00:00 (EDT)", "2024-03-05T14:00:00Z")
+    ]
+
+    for (text, expected) in cases {
+      let xml = "<rss version=\"2.0\"><channel><item><pubDate>\(text)</pubDate></item></channel></rss>"
+      let feed = try RSSFeed(data: Data(xml.utf8))
+      let actual = try #require(feed.channel?.items?.first?.pubDate)
+      let expectedDate = try Date(expected, strategy: .iso8601)
+      #expect(actual == expectedDate, "\(text)")
+    }
+  }
+
+  @Test
+  func zoneAbbreviationsKeepTheirOffsetAcrossSeasons() throws {
+    for (text, expected) in [
+      ("Fri, 24 Jul 2026 10:00:00 CET", "2026-07-24T09:00:00Z"),
+      ("Tue, 05 Jan 2026 10:00:00 NZST", "2026-01-04T22:00:00Z"),
+      ("Fri, 24 Jul 2026 10:00:00 NZDT", "2026-07-23T21:00:00Z"),
+      ("Tue, 05 Mar 2024 10:00:00 ACST", "2024-03-05T00:30:00Z")
+    ] {
+      let expectedDate = try Date(expected, strategy: .iso8601)
+      #expect(FeedDateCoder.date(from: text) == expectedDate, "\(text)")
+    }
+  }
+
+  @Test
+  func invalidDatesDoNotRollOverOrFallBackToMidnight() {
+    for text in [
+      "Sun, 08 Nov 2026 25:00:00 GMT",
+      "Sun, 31 Feb 2026 10:00:00 GMT",
+      "Tue, 05 Mar 2024 10:00:00 +2500",
+      "Fri, 29 Feb 2025 10:00:00 GMT",
+      "2026-02-31T10:00:00Z",
+      "2026-06-17T25:00:00Z",
+      "2026-07-01T11:22:33+00:60",
+      "2026-07-01T11:22:33+0060",
+      "2026-07-02T12:59:43Z trailing",
+      "2026-07-02T12:59:43+01:00:",
+      "Fri, 05 Dec 2024 10:30:00 +0000 garbage",
+      "Sun, 08 Nov 2026|unexpected"
+    ] {
+      #expect(FeedDateCoder.date(from: text) == nil, "\(text)")
+    }
+  }
+
   /// A date the library cannot read is a defect in the document, and the
   /// reader hears about it rather than reading the feed with a silent hole in
   /// it.
