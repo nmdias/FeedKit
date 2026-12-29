@@ -215,9 +215,7 @@ enum FeedDateCoder {
     // Bluesky's profile RSS writes it.
     strategy("\(day: .defaultDigits) \(month: .abbreviated) \(year: .defaultDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits) \(timeZone: .localizedGMT(.short))"),
     // Non-standard, ISO-like format with a numeric offset.
-    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short))"),
-    // Non-standard format with both a numeric and a named timezone.
-    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short)) \(timeZone: .specificName(.short))")
+    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short))")
   ]
 
   /// The same values without a weekday, for the ones that spell it out in full.
@@ -227,9 +225,7 @@ enum FeedDateCoder {
     // Non-standard, RFC 822 with a numeric offset.
     strategy("\(day: .defaultDigits) \(month: .abbreviated) \(year: .defaultDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short))"),
     // Non-standard, ISO-like format with a numeric offset.
-    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short))"),
-    // Non-standard format with both a numeric and a named timezone.
-    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short)) \(timeZone: .specificName(.short))")
+    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short))")
   ]
 
   /// RFC 1123, whose date may also arrive without a time.
@@ -378,24 +374,27 @@ enum FeedDateCoder {
     return local.isValidDate(in: calendar) ? date : nil
   }
 
-  /// A zone label after a numeric offset is a comment. Only the offset
-  /// determines the instant, even when the two disagree.
+  private static func isZoneName(_ text: Substring) -> Bool {
+    let name = text.uppercased()
+    return feedOffsets[name] != nil || ["UT", "UTC", "GMT", "Z", "EST", "EDT", "CST", "CDT", "MST", "MDT", "PST", "PDT"].contains(name)
+  }
+
+  /// A numeric offset takes precedence over a following zone label.
+  /// A parenthesized label without another zone supplies the zone itself.
   private static func withoutZoneComment(_ text: String) -> String {
-    guard text.last?.isLetter == true || text.hasSuffix(")") else { return text }
-    let boundary: String.Index
-    if text.hasSuffix(")"), let start = text.range(of: " (", options: .backwards) {
-      boundary = start.lowerBound
-    } else if let space = text.lastIndex(of: " ") {
-      let label = String(text[text.index(after: space)...])
-      guard feedOffsets[label] != nil || ["UTC", "GMT", "UT"].contains(label) else { return text }
-      boundary = space
-    } else {
+    let parenthesized = text.hasSuffix(")")
+    guard parenthesized || text.last?.isLetter == true,
+          let boundary = text.lastIndex(of: parenthesized ? "(" : " "),
+          parenthesized || isZoneName(text[text.index(after: boundary)...]) else {
       return text
     }
-    let prefix = text[..<boundary]
+    let prefix = text[..<boundary].trimmingCharacters(in: .whitespaces)
     guard let space = prefix.lastIndex(of: " ") else { return text }
-    let offset = prefix[prefix.index(after: space)...]
-    return offset.first == "+" || offset.first == "-" ? String(prefix) : text
+    let zone = prefix[prefix.index(after: space)...]
+    if zone.first == "+" || zone.first == "-" || (parenthesized && isZoneName(zone)) {
+      return prefix
+    }
+    return text
   }
 
   /// The first parser that reads `string`, or `nil`, allowing for a leading
@@ -408,7 +407,7 @@ enum FeedDateCoder {
 
     let remainder = withoutWeekday(string) ?? string
     var fields = remainder.split(whereSeparator: \.isWhitespace).map(String.init)
-    guard fields.count >= 4 else {
+    guard fields.count >= 3 else {
       return nil
     }
 
@@ -416,13 +415,16 @@ enum FeedDateCoder {
     if let index = calendar.monthSymbols.firstIndex(where: { $0.caseInsensitiveCompare(fields[1]) == .orderedSame }) {
       fields[1] = calendar.shortMonthSymbols[index]
     }
+    if fields.count == 3 {
+      fields.append("00:00:00")
+    }
     if fields.count == 4 {
       // A missing zone uses the same UTC default as an ISO date.
       fields.append("GMT")
     } else if fields.count == 5 {
       let zone = fields[4]
       let name = zone.hasPrefix("(") && zone.hasSuffix(")") ? String(zone.dropFirst().dropLast()) : zone
-      fields[4] = feedOffsets[name] ?? name
+      fields[4] = feedOffsets[name.uppercased()] ?? name
     }
     return parse(fields.joined(separator: " "), using: rfc822WithoutWeekday)
   }
