@@ -45,8 +45,7 @@ enum DateSpec {
 
 /// Reading and writing the dates feed documents carry.
 ///
-/// Every format is an immutable `Date.ParseStrategy` or `Date.ISO8601FormatStyle`
-/// held in a `static` cache, built once and shared. Nothing here mutates a
+/// Every parser is configured once and shared. Nothing here mutates a
 /// formatter while parsing, and nothing is carried between dates.
 ///
 /// That is the point of the type. A `DateFormatter` is reconfigured by assigning
@@ -57,9 +56,7 @@ enum DateSpec {
 /// format is fixed when it is created, so an attempt costs a parse and nothing
 /// else.
 ///
-/// The values parsed here are the ones the previous `DateFormatter`-based
-/// implementation parsed, with the same instants: the two agree on all 10,994
-/// date values collected from those 242 feeds.
+/// An incomplete match must not lose the time or the supplied offset.
 enum FeedDateCoder {
   // MARK: Internal
 
@@ -83,7 +80,7 @@ enum FeedDateCoder {
     }
 
     return isISO8601Shaped(text)
-      ? (parse(text, using: iso8601) ?? parseRFC822(text, using: rfc822 + rfc1123))
+      ? (parseISO8601(text) ?? parseRFC822(text, using: rfc822 + rfc1123))
       : (parseRFC822(text, using: rfc822 + rfc1123) ?? parse(text, using: iso8601))
   }
 
@@ -97,7 +94,7 @@ enum FeedDateCoder {
     switch spec {
     case .iso8601,
          .rfc3339:
-      parse(string, using: iso8601)
+      parseISO8601(string)
     case .rfc822:
       parseRFC822(string, using: rfc822)
     case .rfc1123:
@@ -147,7 +144,7 @@ enum FeedDateCoder {
     /// to be the same text.
     case isoWithoutTime(Date.ISO8601FormatStyle)
 
-    /// A fixed pattern.
+    /// A fixed pattern that must consume the entire input.
     case strategy(Date.ParseStrategy)
 
     // MARK: Internal
@@ -156,11 +153,11 @@ enum FeedDateCoder {
     func date(from string: String) -> Date? {
       switch self {
       case let .iso(style):
-        try? style.parse(string)
+        parseTimestamp(string, using: style)
       case let .isoWithoutTime(style):
         isISO8601Shaped(string) ? (try? style.parse(string)).flatMap { style.format($0) == string ? $0 : nil } : nil
       case let .strategy(strategy):
-        try? strategy.parse(string)
+        string.contains(Pattern.end) ? nil : try? strategy.parse(string + Pattern.end)
       }
     }
   }
@@ -218,9 +215,7 @@ enum FeedDateCoder {
     // Bluesky's profile RSS writes it.
     strategy("\(day: .defaultDigits) \(month: .abbreviated) \(year: .defaultDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits) \(timeZone: .localizedGMT(.short))"),
     // Non-standard, ISO-like format with a numeric offset.
-    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short))"),
-    // Non-standard format with both a numeric and a named timezone.
-    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short)) \(timeZone: .specificName(.short))")
+    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short))")
   ]
 
   /// The same values without a weekday, for the ones that spell it out in full.
@@ -230,15 +225,22 @@ enum FeedDateCoder {
     // Non-standard, RFC 822 with a numeric offset.
     strategy("\(day: .defaultDigits) \(month: .abbreviated) \(year: .defaultDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short))"),
     // Non-standard, ISO-like format with a numeric offset.
-    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short))"),
-    // Non-standard format with both a numeric and a named timezone.
-    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short)) \(timeZone: .specificName(.short))")
+    strategy("\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .localizedGMT(.short))")
   ]
 
   /// RFC 1123, whose date may also arrive without a time.
   private static let rfc1123: [Parser] = [
     strategy("\(weekday: .abbreviated), \(day: .defaultDigits) \(month: .abbreviated) \(year: .defaultDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \(timeZone: .specificName(.short))"),
     strategy("\(weekday: .abbreviated), \(day: .twoDigits) \(month: .abbreviated) \(year: .defaultDigits)")
+  ]
+
+  /// These feed abbreviations specify a fixed offset. Substituting a region
+  /// such as Europe/Paris for CET would apply daylight saving in summer.
+  private static let feedOffsets: [String: String] = [
+    "ACDT": "+1030", "ACST": "+0930", "AEDT": "+1100", "AEST": "+1000",
+    "AWST": "+0800", "CEST": "+0200", "CET": "+0100", "HKT": "+0800",
+    "KST": "+0900", "MSK": "+0300", "NZDT": "+1300", "NZST": "+1200",
+    "SAST": "+0200", "SGT": "+0800", "WIB": "+0700"
   ]
 
   // MARK: Writing
@@ -266,16 +268,36 @@ enum FeedDateCoder {
     calendar: calendar
   )
 
+  /// ParseStrategy accepts a prefix even when leniency is off. A final literal
+  /// makes a match consume the entire input, including on systems that predate
+  /// the range-returning API (macOS 12 and iOS 15).
+  private struct Pattern: ExpressibleByStringInterpolation {
+    typealias StringInterpolation = Date.FormatString.StringInterpolation
+
+    init(stringLiteral value: String) {
+      format = Date.FormatString(stringLiteral: value + Self.end)
+    }
+
+    init(stringInterpolation: StringInterpolation) {
+      var pattern = stringInterpolation
+      pattern.appendLiteral(Self.end)
+      format = Date.FormatString(stringInterpolation: pattern)
+    }
+
+    static let end = "|"
+    let format: Date.FormatString
+  }
+
   /// The strategy for one pattern.
-  private static func strategy(_ format: Date.FormatString) -> Parser {
+  private static func strategy(_ pattern: Pattern) -> Parser {
     // The calendar is the one `locale` and `timeZone` imply: en_US_POSIX and
     // UTC, which is the Gregorian calendar. Passing one explicitly reads the
     // same dates but spells the initialiser differently between toolchains.
     .strategy(.init(
-      format: format,
+      format: pattern.format,
       locale: locale,
       timeZone: timeZone,
-      isLenient: true
+      isLenient: false
     ))
   }
 
@@ -289,17 +311,122 @@ enum FeedDateCoder {
     return nil
   }
 
+  /// Some feeds use a space between the date and clock, or before the offset.
+  private static func parseISO8601(_ text: String) -> Date? {
+    var timestamp = text
+    if text.contains(" ") {
+      var parts = text.split(separator: " ")
+      guard let first = parts.first else { return nil }
+      timestamp = String(first)
+      parts.removeFirst()
+      if first.count == 10, let clock = parts.first, clock.contains(":") {
+        timestamp += "T" + clock
+        parts.removeFirst()
+      }
+      if let offset = parts.first, offset.hasPrefix("+") || offset.hasPrefix("-") {
+        timestamp += offset
+        parts.removeFirst()
+      }
+      guard parts.isEmpty else { return nil }
+    }
+
+    // A fractional clock without a zone uses the same UTC default as a whole second.
+    if let dot = timestamp.firstIndex(of: "."), timestamp.last?.isNumber == true,
+       timestamp[dot...].dropFirst().allSatisfy(\.isNumber) {
+      timestamp += "Z"
+    }
+    return parse(timestamp, using: iso8601)
+  }
+
+  /// ISO8601FormatStyle normalizes invalid local components, even if it
+  /// consumed the whole string. Validate them before applying the offset.
+  private static func parseTimestamp(_ text: String, using style: Date.ISO8601FormatStyle) -> Date? {
+    guard let date = try? style.parse(text) else {
+      return nil
+    }
+
+    let parts = text.prefix(19).split { $0 == "-" || $0 == "T" || $0 == ":" }
+    guard parts.count == 6, let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+          let hour = Int(parts[3]), let minute = Int(parts[4]), let second = Int(parts[5]) else {
+      return nil
+    }
+    // A numeric offset such as +00:60 can silently become +01:00.
+    var zone = text.dropFirst(19)
+    if zone.first == "." || zone.first == "," {
+      zone = zone.dropFirst().drop(while: \.isNumber)
+    }
+    if zone != "Z" && zone != "z" {
+      guard zone.first == "+" || zone.first == "-" else { return nil }
+      if zone.contains(":"),
+         !zone.dropFirst().split(separator: ":", omittingEmptySubsequences: false).allSatisfy({ $0.count == 2 }) {
+        return nil
+      }
+      let digits = zone.dropFirst().filter { $0 != ":" }
+      guard [2, 4, 6].contains(digits.count), digits.allSatisfy(\.isNumber) else { return nil }
+      var units = digits.dropFirst(2)
+      while !units.isEmpty {
+        guard let value = Int(units.prefix(2)), value < 60 else { return nil }
+        units = units.dropFirst(2)
+      }
+    }
+
+    let local = DateComponents(year: year, month: month, day: day, hour: hour, minute: minute, second: second)
+    return local.isValidDate(in: calendar) ? date : nil
+  }
+
+  private static func isZoneName(_ text: Substring) -> Bool {
+    let name = text.uppercased()
+    return feedOffsets[name] != nil || ["UT", "UTC", "GMT", "Z", "EST", "EDT", "CST", "CDT", "MST", "MDT", "PST", "PDT"].contains(name)
+  }
+
+  /// A numeric offset takes precedence over a following zone label.
+  /// A parenthesized label without another zone supplies the zone itself.
+  private static func withoutZoneComment(_ text: String) -> String {
+    let parenthesized = text.hasSuffix(")")
+    guard parenthesized || text.last?.isLetter == true,
+          let boundary = text.lastIndex(of: parenthesized ? "(" : " "),
+          parenthesized || isZoneName(text[text.index(after: boundary)...]) else {
+      return text
+    }
+    let prefix = text[..<boundary].trimmingCharacters(in: .whitespaces)
+    guard let space = prefix.lastIndex(of: " ") else { return text }
+    let zone = prefix[prefix.index(after: space)...]
+    if zone.first == "+" || zone.first == "-" || (parenthesized && isZoneName(zone)) {
+      return prefix
+    }
+    return text
+  }
+
   /// The first parser that reads `string`, or `nil`, allowing for a leading
   /// text weekday the patterns cannot express.
-  private static func parseRFC822(_ string: String, using parsers: [Parser]) -> Date? {
+  private static func parseRFC822(_ input: String, using parsers: [Parser]) -> Date? {
+    let string = withoutZoneComment(input)
     if let date = parse(string, using: parsers) {
       return date
     }
 
-    guard let remainder = withoutWeekday(string) else {
+    let remainder = withoutWeekday(string) ?? string
+    var fields = remainder.split(whereSeparator: \.isWhitespace).map(String.init)
+    guard fields.count >= 3 else {
       return nil
     }
-    return parse(remainder, using: rfc822WithoutWeekday)
+
+    // Strict abbreviated-month patterns also need to read "6 November".
+    if let index = calendar.monthSymbols.firstIndex(where: { $0.caseInsensitiveCompare(fields[1]) == .orderedSame }) {
+      fields[1] = calendar.shortMonthSymbols[index]
+    }
+    if fields.count == 3 {
+      fields.append("00:00:00")
+    }
+    if fields.count == 4 {
+      // A missing zone uses the same UTC default as an ISO date.
+      fields.append("GMT")
+    } else if fields.count == 5 {
+      let zone = fields[4]
+      let name = zone.hasPrefix("(") && zone.hasSuffix(")") ? String(zone.dropFirst().dropLast()) : zone
+      fields[4] = feedOffsets[name.uppercased()] ?? name
+    }
+    return parse(fields.joined(separator: " "), using: rfc822WithoutWeekday)
   }
 
   /// `string` without its leading text weekday, or `nil` when it has none.
